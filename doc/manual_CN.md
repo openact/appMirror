@@ -29,7 +29,7 @@
 - `OVERFLOW_SIZE_MB`
 - `OVERFLOW_DESTINATION`
 
-`SOURCE` 可以相对 `input-dir`。`DESTINATION` 和 `OVERFLOW_DESTINATION` 必须是绝对路径，并且 `OVERFLOW_DESTINATION` 不能位于 `DESTINATION` 里面。
+`SOURCE` 可以相对 `input-dir`。`DESTINATION` 和 `OVERFLOW_DESTINATION` 必须是绝对路径，并且 `OVERFLOW_DESTINATION` 不能位于 `DESTINATION` 里面。`OVERFLOW_SIZE_MB` 和 `OVERFLOW_DESTINATION` 控制 overflow 处理；overflow 文件会按源目录结构保存在该目录下，已有同一路径文件会跳过，并且不会出现在主报告的 `added` / `modified` / `removed` 区块里。
 
 `TYPE` 取值：
 
@@ -55,7 +55,7 @@ go run . -run 1 -name testing -input-dir C:\path\to\inputs -output-dir C:\path\t
 - 新文件复制到目标
 - 修改文件更新目标
 - 缺失文件从目标删除
-- 每次运行的归档放在 `output-dir\<source>.log\<YYYYMMDD>_<name>\`
+- 每次运行的归档放在 `output-dir\<source>.log\<run_id 或 name>\`
 
 如果 `DESTINATION` 为空，backup 会使用 `output-dir` 作为目标基准；如果填写，则必须是绝对路径。
 
@@ -69,7 +69,7 @@ go run . -run 1 -name testing -input-dir C:\path\to\inputs -output-dir C:\path\t
 
 ## 输出
 
-在 `output-dir\<source>.log\<YYYYMMDD>_<name>\` 下：
+在 `output-dir\<source>.log\<run_id 或 name>\` 下：
 
 - `log_detailed.md`
 - `log_brief.csv`

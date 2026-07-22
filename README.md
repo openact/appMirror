@@ -30,8 +30,8 @@ appMirror/
 `filenames.jobList` points to the CSV job list file.
 `TYPE` in `BackupJobs.csv` can be `backup` or `compare`; compare jobs only report differences and do not copy files.
 `parameters.max_diff_mb` and `parameters.initial_detail` live in `input/runsettings/runsettings.yaml`. Set `initial_detail: false` to skip the full file-by-file changelog on the first run; later runs append full detail.
-`SOURCE` may be relative to `input-dir`. `DESTINATION` and `OVERFLOW_DESTINATION` must be absolute paths, and `OVERFLOW_DESTINATION` cannot be inside `DESTINATION`. `OVERFLOW_SIZE_MB` and `OVERFLOW_DESTINATION` in `BackupJobs.csv` control overflow handling; overflow files are copied flat into that directory, existing same-name files are skipped, and overflow files are omitted from the main `added` / `modified` / `removed` diff sections.
-When a file is added, it is copied into `<output-dir>/<source>.log/<YYYYMMDD>_<name>/added/` with the source folder structure. When a file is modified, the original is copied as-is and the new version is copied as `name_modified.ext` into `<output-dir>/<source>.log/<YYYYMMDD>_<name>/modified/`, preserving the source folder structure. When a file is removed, the old version is copied into `<output-dir>/<source>.log/<YYYYMMDD>_<name>/deleted/`, preserving the source folder structure too. Each run folder also contains a run-scoped `log_brief.csv` and `log_detailed.md`.
+`SOURCE` may be relative to `input-dir`. `DESTINATION` and `OVERFLOW_DESTINATION` must be absolute paths, and `OVERFLOW_DESTINATION` cannot be inside `DESTINATION`. `OVERFLOW_SIZE_MB` and `OVERFLOW_DESTINATION` in `BackupJobs.csv` control overflow handling; overflow files keep source folder structure under that directory, existing same-path files are skipped, and overflow files are omitted from the main `added` / `modified` / `removed` diff sections.
+When a file is added, it is copied into `<output-dir>/<source>.log/<run_id or name>/added/` with the source folder structure. When a file is modified, the original is copied as-is and the new version is copied as `name_modified.ext` into `<output-dir>/<source>.log/<run_id or name>/modified/`, preserving the source folder structure. When a file is removed, the old version is copied into `<output-dir>/<source>.log/<run_id or name>/deleted/`, preserving the source folder structure too. Each run folder also contains a run-scoped `log_brief.csv` and `log_detailed.md`.
 `DESTINATION` is the actual backup/compare target. For `backup`, it may be empty and will default to the output root. If provided, it must be an absolute path. For `compare`, it is required and must be absolute.
 
 ## Usage
@@ -51,4 +51,4 @@ Example:
 go run . -run 1 -name testing -input-dir C:\path\to\inputs -output-dir C:\path\to\backup
 ```
 
-The app also writes a single `log_brief.csv` under `<target>.log/`, appending one row per backup action. The first column is an auto-increment `run_id`.
+The app also writes a single `log_brief.csv` under `<target>.log/`, appending one row per backup action. The first column is the local timestamp `run_id`, formatted as `yyyymmdd_hhmmssmmm`.

@@ -69,15 +69,12 @@ func runSingleJob(runCfg runSettings, inputDir, outputDir string, extraction ext
 	logRoot := filepath.Join(outputBase, currentName+".log")
 	reportPath := flatLogPath(logRoot, "log_detailed.md")
 	backupInfoPath := filepath.Join(logRoot, "log_brief.csv")
-	runID, err := nextBackupRunID(backupInfoPath)
-	if err != nil {
-		return err
-	}
+	runID := newBackupRunID()
 	archiveLabel := sanitizeArchiveLabel(nameLabel)
 	if archiveLabel == "" {
-		archiveLabel = fmt.Sprintf("%d", runID)
+		archiveLabel = runID
 	}
-	archiveRoot := filepath.Join(logRoot, fmt.Sprintf("%s_%s", now.Format("20060102"), archiveLabel))
+	archiveRoot := filepath.Join(logRoot, archiveLabel)
 	if err := os.RemoveAll(archiveRoot); err != nil {
 		return err
 	}

@@ -7,11 +7,9 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io/fs"
-	"io"
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -301,7 +299,7 @@ func syncCurrentWithPolicy(sourceRoot, currentRoot, addedRoot, deletedRoot, modi
 				continue
 			}
 
-			overflowPath := filepath.Join(overflowRoot, filepath.Base(rel))
+			overflowPath := filepath.Join(overflowRoot, filepath.FromSlash(rel))
 			if fileExists(overflowPath) {
 				actions = append(actions, backupEntry{Src: sourcePath, Dst: overflowPath, Status: "skipped-overflow-existing"})
 				continue
@@ -442,7 +440,7 @@ func isText(data []byte) bool {
 	return utf8.Valid(data)
 }
 
-func writeBackupInfo(path string, runID int64, now time.Time, entries []backupEntry) error {
+func writeBackupInfo(path string, runID string, now time.Time, entries []backupEntry) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -455,7 +453,7 @@ func writeBackupInfo(path string, runID int64, now time.Time, entries []backupEn
 
 	w := csv.NewWriter(f)
 	if !exists {
-		if err := w.Write([]string{"run_id", "run_at", "src", "dst", "status"}); err != nil {
+		if err := w.Write([]string{"run_id", "src", "dst", "status"}); err != nil {
 			return err
 		}
 	}
@@ -463,7 +461,7 @@ func writeBackupInfo(path string, runID int64, now time.Time, entries []backupEn
 		if entry.Status == "unchanged" || strings.HasPrefix(entry.Status, "skipped") || strings.HasPrefix(entry.Status, "ignored") {
 			continue
 		}
-		if err := w.Write([]string{strconv.FormatInt(runID, 10), now.Format("2006-01-02 15:04:05"), entry.Src, entry.Dst, entry.Status}); err != nil {
+		if err := w.Write([]string{runID, entry.Src, entry.Dst, entry.Status}); err != nil {
 			return err
 		}
 	}
@@ -471,65 +469,6 @@ func writeBackupInfo(path string, runID int64, now time.Time, entries []backupEn
 	return w.Error()
 }
 
-func nextBackupRunID(path string) (int64, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return 1, nil
-		}
-		return 0, err
-	}
-	defer f.Close()
-
-	r := csv.NewReader(f)
-	header, err := r.Read()
-	if err != nil {
-		if err == io.EOF {
-			return 1, nil
-		}
-		return 0, err
-	}
-	if len(header) > 0 && header[0] == "run_id" {
-		maxID := int64(0)
-		for {
-			record, err := r.Read()
-			if err == io.EOF {
-				break
-			}
-			if err != nil {
-				return 0, err
-			}
-			if len(record) == 0 {
-				continue
-			}
-			id, err := strconv.ParseInt(record[0], 10, 64)
-			if err != nil {
-				continue
-			}
-			if id > maxID {
-				maxID = id
-			}
-		}
-		return maxID + 1, nil
-	}
-
-	count := int64(0)
-	lastRunAt := ""
-	for {
-		record, err := r.Read()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return 0, err
-		}
-		if len(record) == 0 {
-			continue
-		}
-		if record[0] != lastRunAt {
-			count++
-			lastRunAt = record[0]
-		}
-	}
-	return count + 1, nil
+func newBackupRunID() string {
+	return time.Now().Format("20060102_150405000")
 }
