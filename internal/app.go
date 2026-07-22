@@ -132,13 +132,24 @@ func Run(configPath, outputDir, runRowID, nameLabel string) error {
 	}
 	currentRoot = destinationRoot
 
-	srcFiles, err := scanSource(sourceRoot, matcher, ignoreRel)
+	if jobType == jobTypeBackup {
+		if err := ensureSourceDirs(sourceRoot, currentRoot, matcher, ignoreRel); err != nil {
+			return err
+		}
+	}
+
+	srcFiles, srcSkipped, err := scanSource(sourceRoot, matcher, ignoreRel)
 	if err != nil {
 		return err
 	}
-	currentFiles, err := scanCurrent(currentRoot)
+	currentFiles, currentSkipped, err := scanCurrent(currentRoot)
 	if err != nil {
 		return err
+	}
+	skippedRel := mergeSkippedPaths(srcSkipped, currentSkipped)
+	if len(skippedRel) > 0 {
+		srcFiles = filterFilesBySkipped(srcFiles, skippedRel)
+		currentFiles = filterFilesBySkipped(currentFiles, skippedRel)
 	}
 	var changes []changeEntry
 	var briefEntries []backupEntry
@@ -276,4 +287,28 @@ func briefEntriesFromChanges(sourceRoot, currentRoot string, changes []changeEnt
 		}
 	}
 	return entries
+}
+
+func mergeSkippedPaths(maps ...map[string]string) map[string]struct{} {
+	out := make(map[string]struct{})
+	for _, m := range maps {
+		for rel := range m {
+			out[rel] = struct{}{}
+		}
+	}
+	return out
+}
+
+func filterFilesBySkipped(files map[string]*fileRecord, skipped map[string]struct{}) map[string]*fileRecord {
+	if len(skipped) == 0 {
+		return files
+	}
+	filtered := make(map[string]*fileRecord, len(files))
+	for rel, rec := range files {
+		if _, ok := skipped[rel]; ok {
+			continue
+		}
+		filtered[rel] = rec
+	}
+	return filtered
 }

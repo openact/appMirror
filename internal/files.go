@@ -31,8 +31,9 @@ func loadIgnoreMatcher(sourceRoot, ignorePath string) (gitignore.GitIgnore, erro
 	return gitignore.New(f, sourceRoot, nil), nil
 }
 
-func scanSource(srcRoot string, ignoreMatcher gitignore.GitIgnore, skipRel string) (map[string]*fileRecord, error) {
+func scanSource(srcRoot string, ignoreMatcher gitignore.GitIgnore, skipRel string) (map[string]*fileRecord, map[string]string, error) {
 	files := make(map[string]*fileRecord)
+	skipped := make(map[string]string)
 	err := filepath.WalkDir(srcRoot, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -57,7 +58,9 @@ func scanSource(srcRoot string, ignoreMatcher gitignore.GitIgnore, skipRel strin
 			if d.IsDir() {
 				return nil
 			}
-			return fmt.Errorf("unsupported file type: %s", path)
+			skipped[rel] = fmt.Sprintf("unsupported file type: %s", path)
+			fmt.Printf("[appMirror] ⚠ skip unsupported source entry: %s\n", path)
+			return nil
 		}
 		if ignored(ignoreMatcher, rel, false) {
 			return nil
@@ -65,11 +68,15 @@ func scanSource(srcRoot string, ignoreMatcher gitignore.GitIgnore, skipRel strin
 
 		data, err := os.ReadFile(path)
 		if err != nil {
-			return err
+			skipped[rel] = err.Error()
+			fmt.Printf("[appMirror] ⚠ skip unreadable source file: %s: %v\n", path, err)
+			return nil
 		}
 		info, err := d.Info()
 		if err != nil {
-			return err
+			skipped[rel] = err.Error()
+			fmt.Printf("[appMirror] ⚠ skip unreadable source file info: %s: %v\n", path, err)
+			return nil
 		}
 		sum := sha256.Sum256(data)
 		files[rel] = &fileRecord{
@@ -83,13 +90,14 @@ func scanSource(srcRoot string, ignoreMatcher gitignore.GitIgnore, skipRel strin
 		}
 		return nil
 	})
-	return files, err
+	return files, skipped, err
 }
 
-func scanCurrent(currentRoot string) (map[string]*fileRecord, error) {
+func scanCurrent(currentRoot string) (map[string]*fileRecord, map[string]string, error) {
 	files := make(map[string]*fileRecord)
+	skipped := make(map[string]string)
 	if _, err := os.Stat(currentRoot); os.IsNotExist(err) {
-		return files, nil
+		return files, skipped, nil
 	}
 	err := filepath.WalkDir(currentRoot, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -105,11 +113,15 @@ func scanCurrent(currentRoot string) (map[string]*fileRecord, error) {
 		rel = filepath.ToSlash(rel)
 		data, err := os.ReadFile(path)
 		if err != nil {
-			return err
+			skipped[rel] = err.Error()
+			fmt.Printf("[appMirror] ⚠ skip unreadable target file: %s: %v\n", path, err)
+			return nil
 		}
 		info, err := d.Info()
 		if err != nil {
-			return err
+			skipped[rel] = err.Error()
+			fmt.Printf("[appMirror] ⚠ skip unreadable target file info: %s: %v\n", path, err)
+			return nil
 		}
 		sum := sha256.Sum256(data)
 		files[rel] = &fileRecord{
@@ -123,7 +135,7 @@ func scanCurrent(currentRoot string) (map[string]*fileRecord, error) {
 		}
 		return nil
 	})
-	return files, err
+	return files, skipped, err
 }
 
 func scanOverflow(overflowRoot string) (map[string]*fileRecord, error) {
@@ -166,6 +178,36 @@ func scanOverflow(overflowRoot string) (map[string]*fileRecord, error) {
 		return nil
 	})
 	return files, err
+}
+
+func ensureSourceDirs(sourceRoot, currentRoot string, ignoreMatcher gitignore.GitIgnore, skipRel string) error {
+	return filepath.WalkDir(sourceRoot, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if path == sourceRoot {
+			return nil
+		}
+		rel, err := filepath.Rel(sourceRoot, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if skipRel != "" && rel == skipRel {
+			return nil
+		}
+		if d.IsDir() && ignored(ignoreMatcher, rel, true) {
+			return filepath.SkipDir
+		}
+		if !d.IsDir() {
+			return nil
+		}
+		dstDir := filepath.Join(currentRoot, filepath.FromSlash(rel))
+		if err := os.MkdirAll(dstDir, 0o755); err != nil {
+			return err
+		}
+		return nil
+	})
 }
 
 func filterOverflowUnchanged(srcFiles, overflowFiles map[string]*fileRecord, overflowSizeMB int64) map[string]*fileRecord {
