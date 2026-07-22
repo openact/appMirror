@@ -11,7 +11,7 @@ import (
 )
 
 func main() {
-	runFlag := flag.String("run", "", "backup job row ID")
+	runFlag := flag.String("run", "", "backup job row ID; empty runs all jobs")
 	nameFlag := flag.String("name", "", "archive label used for .log folders")
 	commonFlags := cli.RegisterCommonFlags()
 	flag.Parse()

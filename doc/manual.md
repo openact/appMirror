@@ -29,6 +29,8 @@
 - `OVERFLOW_SIZE_MB`
 - `OVERFLOW_DESTINATION`
 
+`SOURCE` may be relative to `input-dir`. `DESTINATION` and `OVERFLOW_DESTINATION` must be absolute paths, and `OVERFLOW_DESTINATION` cannot be inside `DESTINATION`.
+
 `TYPE` values:
 
 - `backup`
@@ -40,7 +42,7 @@
 go run . -run 1 -name testing -input-dir C:\path\to\inputs -output-dir C:\path\to\output
 ```
 
-- `-run`: select a job by `ID`
+- `-run`: select a job by `ID`; leave it empty to run every job in CSV order. Jobs run serially and stop on the first error.
 - `-name`: label the run archive folder
 - `-input-dir`: input root
 - `-output-dir`: output root for logs
@@ -55,7 +57,7 @@ go run . -run 1 -name testing -input-dir C:\path\to\inputs -output-dir C:\path\t
 - Removes missing files from the target
 - Archives per-run file snapshots under `output-dir\<source>.log\<YYYYMMDD>_<name>\`
 
-If `DESTINATION` is empty, backup uses the output root as the target base.
+If `DESTINATION` is empty, backup uses the output root as the target base. If provided, it must be an absolute path.
 
 ### compare
 
@@ -63,7 +65,7 @@ If `DESTINATION` is empty, backup uses the output root as the target base.
 - Does not copy or remove files
 - Writes the same diff-style report and brief log snapshot
 
-`DESTINATION` is required for compare jobs.
+`DESTINATION` is required for compare jobs and must be absolute.
 
 ## Outputs
 
@@ -80,4 +82,4 @@ Under `output-dir\<source>.log\<YYYYMMDD>_<name>\`:
 - `added` and `modified` keep source folder structure.
 - `deleted` keeps source folder structure.
 - `modified` stores the original as-is and the new file as `name_modified.ext`.
-- overflow files are handled only for `backup` jobs.
+- overflow files are handled only for `backup` jobs and are omitted from the main `added` / `modified` / `removed` sections.

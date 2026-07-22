@@ -29,6 +29,8 @@
 - `OVERFLOW_SIZE_MB`
 - `OVERFLOW_DESTINATION`
 
+`SOURCE` 可以相对 `input-dir`。`DESTINATION` 和 `OVERFLOW_DESTINATION` 必须是绝对路径，并且 `OVERFLOW_DESTINATION` 不能位于 `DESTINATION` 里面。
+
 `TYPE` 取值：
 
 - `backup`
@@ -40,7 +42,7 @@
 go run . -run 1 -name testing -input-dir C:\path\to\inputs -output-dir C:\path\to\output
 ```
 
-- `-run`：按 `ID` 选择 job
+- `-run`：按 `ID` 选择 job；留空时按 CSV 顺序运行全部 job。任务按顺序串行执行，遇到错误会中止后续任务。
 - `-name`：给本次运行的归档目录命名
 - `-input-dir`：输入根目录
 - `-output-dir`：日志输出根目录
@@ -55,7 +57,7 @@ go run . -run 1 -name testing -input-dir C:\path\to\inputs -output-dir C:\path\t
 - 缺失文件从目标删除
 - 每次运行的归档放在 `output-dir\<source>.log\<YYYYMMDD>_<name>\`
 
-如果 `DESTINATION` 为空，backup 会使用 `output-dir` 作为目标基准。
+如果 `DESTINATION` 为空，backup 会使用 `output-dir` 作为目标基准；如果填写，则必须是绝对路径。
 
 ### compare
 
@@ -63,7 +65,7 @@ go run . -run 1 -name testing -input-dir C:\path\to\inputs -output-dir C:\path\t
 - 不复制、不删除文件
 - 只输出同样风格的差异报告和 brief 日志快照
 
-`compare` 时 `DESTINATION` 必填。
+`compare` 时 `DESTINATION` 必填，且必须是绝对路径。
 
 ## 输出
 
@@ -80,4 +82,4 @@ go run . -run 1 -name testing -input-dir C:\path\to\inputs -output-dir C:\path\t
 - `added` 和 `modified` 保留源文件夹结构。
 - `deleted` 也保留源文件夹结构。
 - `modified` 中原文件保持原名，新文件命名为 `name_modified.ext`。
-- overflow 只在 `backup` job 中处理。
+- overflow 只在 `backup` job 中处理，并且不会出现在主报告的 `added` / `modified` / `removed` 区块里。

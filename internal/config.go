@@ -109,7 +109,7 @@ func asInt64(v any) (int64, bool) {
 	return 0, false
 }
 
-func loadBackupJobRow(inputDir string, cfg runSettings, runID string) (extractionRow, error) {
+func loadBackupJobRows(inputDir string, cfg runSettings, runID string) ([]extractionRow, error) {
 	stem := "JobList"
 	if v := cfg.Filenames["jobList"]; strings.TrimSpace(v) != "" {
 		stem = strings.TrimSpace(v)
@@ -120,24 +120,24 @@ func loadBackupJobRow(inputDir string, cfg runSettings, runID string) (extractio
 
 	csvPath, err := findTableFile(inputDir, locations, stem+".csv")
 	if err != nil {
-		return extractionRow{}, err
+		return nil, err
 	}
 	rows, err := readBackupJobsCSV(csvPath)
 	if err != nil {
-		return extractionRow{}, err
+		return nil, err
 	}
 	if len(rows) == 0 {
-		return extractionRow{}, fmt.Errorf("no rows in %s", csvPath)
+		return nil, fmt.Errorf("no rows in %s", csvPath)
 	}
 	if strings.TrimSpace(runID) == "" {
-		return rows[0], nil
+		return rows, nil
 	}
 	for _, row := range rows {
 		if strings.EqualFold(strings.TrimSpace(row.ID), runID) {
-			return row, nil
+			return []extractionRow{row}, nil
 		}
 	}
-	return extractionRow{}, fmt.Errorf("run id %q not found in %s", runID, csvPath)
+	return nil, fmt.Errorf("run id %q not found in %s", runID, csvPath)
 }
 
 func findTableFile(inputDir string, locations []string, filename string) (string, error) {

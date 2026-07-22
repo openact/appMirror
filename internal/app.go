@@ -14,10 +14,19 @@ func Run(configPath, outputDir, runRowID, nameLabel string) error {
 		return err
 	}
 
-	extraction, err := loadBackupJobRow(inputDir, runCfg, runRowID)
+	extractions, err := loadBackupJobRows(inputDir, runCfg, runRowID)
 	if err != nil {
 		return err
 	}
+	for _, extraction := range extractions {
+		if err := runSingleJob(runCfg, inputDir, outputDir, extraction, nameLabel); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func runSingleJob(runCfg runSettings, inputDir, outputDir string, extraction extractionRow, nameLabel string) error {
 	jobType := normalizeJobType(extraction.Type)
 
 	sourceInput := extraction.Source
@@ -45,6 +54,9 @@ func Run(configPath, outputDir, runRowID, nameLabel string) error {
 
 	destinationRoot := ""
 	if strings.TrimSpace(destinationInput) != "" {
+		if !filepath.IsAbs(strings.TrimSpace(destinationInput)) {
+			return fmt.Errorf("destination must be an absolute path: %s", destinationInput)
+		}
 		destinationRoot, err = resolvePath(outputBase, destinationInput)
 		if err != nil {
 			return err
@@ -55,8 +67,7 @@ func Run(configPath, outputDir, runRowID, nameLabel string) error {
 	currentName := filepath.Base(filepath.Clean(sourceRoot))
 	currentRoot := ""
 	logRoot := filepath.Join(outputBase, currentName+".log")
-	reportPath := "log_detailed.md"
-	reportPath = flatLogPath(logRoot, reportPath)
+	reportPath := flatLogPath(logRoot, "log_detailed.md")
 	backupInfoPath := filepath.Join(logRoot, "log_brief.csv")
 	runID, err := nextBackupRunID(backupInfoPath)
 	if err != nil {
@@ -83,6 +94,9 @@ func Run(configPath, outputDir, runRowID, nameLabel string) error {
 	defaultIgnoreRules := strings.TrimSpace(runCfg.Filenames["ignoreRules"])
 	overflowPath := ""
 	if strings.TrimSpace(overflowInput) != "" {
+		if !filepath.IsAbs(strings.TrimSpace(overflowInput)) {
+			return fmt.Errorf("overflow destination must be an absolute path: %s", overflowInput)
+		}
 		overflowPath, err = resolvePath(outputBase, overflowInput)
 		if err != nil {
 			return err
@@ -131,6 +145,9 @@ func Run(configPath, outputDir, runRowID, nameLabel string) error {
 		destinationRoot = outputBase
 	}
 	currentRoot = destinationRoot
+	if overflowPath != "" && pathInsideOrEqual(currentRoot, overflowPath) {
+		return fmt.Errorf("overflow destination must not be inside destination: %s", overflowPath)
+	}
 
 	if jobType == jobTypeBackup {
 		if err := ensureSourceDirs(sourceRoot, currentRoot, matcher, ignoreRel); err != nil {
@@ -157,11 +174,7 @@ func Run(configPath, outputDir, runRowID, nameLabel string) error {
 		changes = diffTrees(srcFiles, currentFiles)
 		briefEntries = briefEntriesFromChanges(sourceRoot, currentRoot, changes)
 	} else {
-		overflowFiles, err := scanOverflow(overflowPath)
-		if err != nil {
-			return err
-		}
-		reportSrcFiles := filterOverflowUnchanged(srcFiles, overflowFiles, overflowSizeMB)
+		reportSrcFiles := filterOverflowUnchanged(srcFiles, overflowSizeMB)
 		changes = diffTrees(reportSrcFiles, currentFiles)
 	}
 	maxDiffBytes := maxDiffMB * 1024 * 1024
@@ -256,6 +269,25 @@ func normalizeJobType(s string) string {
 	default:
 		return jobTypeBackup
 	}
+}
+
+func pathInsideOrEqual(parent, child string) bool {
+	parent = filepath.Clean(parent)
+	child = filepath.Clean(child)
+	if strings.EqualFold(parent, child) {
+		return true
+	}
+	rel, err := filepath.Rel(parent, child)
+	if err != nil {
+		return false
+	}
+	if rel == "." {
+		return true
+	}
+	if rel == ".." {
+		return false
+	}
+	return !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func briefEntriesFromChanges(sourceRoot, currentRoot string, changes []changeEntry) []backupEntry {

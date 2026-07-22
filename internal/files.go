@@ -210,17 +210,15 @@ func ensureSourceDirs(sourceRoot, currentRoot string, ignoreMatcher gitignore.Gi
 	})
 }
 
-func filterOverflowUnchanged(srcFiles, overflowFiles map[string]*fileRecord, overflowSizeMB int64) map[string]*fileRecord {
-	if overflowSizeMB <= 0 || len(overflowFiles) == 0 {
+func filterOverflowUnchanged(srcFiles map[string]*fileRecord, overflowSizeMB int64) map[string]*fileRecord {
+	if overflowSizeMB <= 0 {
 		return srcFiles
 	}
 	limitBytes := overflowSizeMB * 1024 * 1024
 	filtered := make(map[string]*fileRecord, len(srcFiles))
 	for rel, src := range srcFiles {
 		if src.Size > limitBytes {
-			if ov, ok := overflowFiles[filepath.Base(rel)]; ok && ov.Hash == src.Hash {
-				continue
-			}
+			continue
 		}
 		filtered[rel] = src
 	}
