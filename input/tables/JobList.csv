@@ -1,0 +1,2 @@
+ID,TYPE,SOURCE,DESTINATION,IGNORE,OVERFLOW_SIZE_MB,OVERFLOW_DESTINATION
+1,backup,C:\Users\P3Ultra\OneDrive\Martin\GoProjects\als\app\appBenchmarking,C:\appData\appMirror\backups\appBenchmarking,rules.gitignore,1,overflow

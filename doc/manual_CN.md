@@ -1,0 +1,83 @@
+# appMirror 使用手册
+
+`appMirror` 会根据 `input/tables/JobList.csv` 对源目录进行备份或对比。
+
+## 文件
+
+- `input/runsettings/runsettings.yaml`
+- `input/tables/JobList.csv`
+- `input/tables/rules.gitignore`
+
+## 运行配置
+
+`input/runsettings/runsettings.yaml`
+
+- `parameters.max_diff_mb`：单文件内联 diff 的最大 MB
+- `parameters.initial_detail`：首次详细报告是否输出完整文件 diff
+- `filenames.jobList`：job 列表 CSV 的文件名前缀
+- `filenames.ignoreRules`：忽略规则文件名前缀
+
+## Job 列表
+
+`JobList.csv` 的列：
+
+- `ID`
+- `TYPE`
+- `SOURCE`
+- `DESTINATION`
+- `IGNORE`
+- `OVERFLOW_SIZE_MB`
+- `OVERFLOW_DESTINATION`
+
+`TYPE` 取值：
+
+- `backup`
+- `compare`
+
+## CLI
+
+```bash
+go run . -run 1 -name testing -input-dir C:\path\to\inputs -output-dir C:\path\to\output
+```
+
+- `-run`：按 `ID` 选择 job
+- `-name`：给本次运行的归档目录命名
+- `-input-dir`：输入根目录
+- `-output-dir`：日志输出根目录
+
+## 行为
+
+### backup
+
+- 比较 `SOURCE` 和 `DESTINATION`
+- 新文件复制到目标
+- 修改文件更新目标
+- 缺失文件从目标删除
+- 每次运行的归档放在 `output-dir\<source>.log\<YYYYMMDD>_<name>\`
+
+如果 `DESTINATION` 为空，backup 会使用 `output-dir` 作为目标基准。
+
+### compare
+
+- 比较 `SOURCE` 和 `DESTINATION`
+- 不复制、不删除文件
+- 只输出同样风格的差异报告和 brief 日志快照
+
+`compare` 时 `DESTINATION` 必填。
+
+## 输出
+
+在 `output-dir\<source>.log\<YYYYMMDD>_<name>\` 下：
+
+- `log_detailed.md`
+- `log_brief.csv`
+- `added\`
+- `modified\`
+- `deleted\`
+
+## 说明
+
+- `added` 和 `modified` 保留源文件夹结构。
+- `deleted` 也保留源文件夹结构。
+- `modified` 中原文件保持原名，新文件命名为 `name_modified.ext`。
+- overflow 只在 `backup` job 中处理。

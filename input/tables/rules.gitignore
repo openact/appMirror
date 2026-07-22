@@ -1,0 +1,7 @@
+# gitignore-like rules for appMirror
+*.tmp
+*.log
+.git/
+.gitignore
+.log/
+node_modules/

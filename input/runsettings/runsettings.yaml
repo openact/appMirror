@@ -1,0 +1,10 @@
+parameters:
+  max_diff_mb: 1
+  initial_detail: false
+
+fileLocations:
+  tableLocations:
+    - tables
+filenames:
+  jobList: JobList
+  ignoreRules: rules.gitignore
