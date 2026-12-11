@@ -1,7 +1,10 @@
 package backupchangelog
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -77,7 +80,21 @@ func buildReport(title string, now time.Time, srcRoot, currentRoot, reportPath s
 	if !fullDetail {
 		added, modified, removed := countChanges(changes)
 		fmt.Fprintf(&b, "## Summary\n\n- Added: %d\n- Modified: %d\n- Removed: %d\n\n", added, modified, removed)
-		b.WriteString("Initial detailed diff omitted.\n")
+		writePaths := func(title string, kind changeKind) {
+			items := filterChanges(changes, kind)
+			if len(items) == 0 {
+				return
+			}
+			fmt.Fprintf(&b, "### %s\n\n", title)
+			for _, ch := range items {
+				fmt.Fprintf(&b, "- `%s`\n", pathOf(ch))
+			}
+			b.WriteString("\n")
+		}
+		writePaths("Added", changeAdded)
+		writePaths("Modified", changeModified)
+		writePaths("Removed", changeRemoved)
+		b.WriteString("Inline diff omitted by configuration (`initial_detail: false`).\n")
 		return b.String()
 	}
 
@@ -116,7 +133,7 @@ func writeChange(b *strings.Builder, ch changeEntry, maxDiffBytes int64) {
 		fmt.Fprintf(b, "- `%s` (%s, %d bytes)\n", ch.Current.RelPath, fileKind(ch.Current), ch.Current.Size)
 		if canInlineDiff(ch.Current, nil, maxDiffBytes) {
 			b.WriteString("```diff\n")
-			b.WriteString(renderDiff(nil, ch.Current.Data, ch.Current.RelPath))
+			b.WriteString(renderRecordDiff(nil, ch.Current))
 			b.WriteString("```\n")
 		} else if ch.Current.IsText {
 			fmt.Fprintf(b, "  - diff omitted: file too large (%d bytes > %d MB)\n", ch.Current.Size, maxDiffBytes/(1024*1024))
@@ -125,7 +142,7 @@ func writeChange(b *strings.Builder, ch changeEntry, maxDiffBytes int64) {
 		fmt.Fprintf(b, "- `%s` (%s, %d -> %d bytes)\n", ch.Current.RelPath, fileKind(ch.Current), ch.Previous.Size, ch.Current.Size)
 		if canInlineDiff(ch.Current, ch.Previous, maxDiffBytes) {
 			b.WriteString("```diff\n")
-			b.WriteString(renderDiff(ch.Previous.Data, ch.Current.Data, ch.Current.RelPath))
+			b.WriteString(renderRecordDiff(ch.Previous, ch.Current))
 			b.WriteString("```\n")
 		} else if ch.Current.IsText && ch.Previous.IsText {
 			fmt.Fprintf(b, "  - diff omitted: file too large (%d bytes > %d MB)\n", max(ch.Current.Size, ch.Previous.Size), maxDiffBytes/(1024*1024))
@@ -137,12 +154,51 @@ func writeChange(b *strings.Builder, ch changeEntry, maxDiffBytes int64) {
 		fmt.Fprintf(b, "- `%s` (%s, %d bytes removed)\n", ch.Previous.RelPath, fileKind(ch.Previous), ch.Previous.Size)
 		if canInlineDiff(nil, ch.Previous, maxDiffBytes) {
 			b.WriteString("```diff\n")
-			b.WriteString(renderDiff(ch.Previous.Data, nil, ch.Previous.RelPath))
+			b.WriteString(renderRecordDiff(ch.Previous, nil))
 			b.WriteString("```\n")
 		} else if ch.Previous.IsText {
 			fmt.Fprintf(b, "  - diff omitted: file too large (%d bytes > %d MB)\n", ch.Previous.Size, maxDiffBytes/(1024*1024))
 		}
 	}
+}
+
+func renderRecordDiff(oldRecord, newRecord *fileRecord) string {
+	oldData, err := readRecordSnapshot(oldRecord)
+	if err != nil {
+		return fmt.Sprintf("diff unavailable: %v\n", err)
+	}
+	newData, err := readRecordSnapshot(newRecord)
+	if err != nil {
+		return fmt.Sprintf("diff unavailable: %v\n", err)
+	}
+	relPath := ""
+	switch {
+	case newRecord != nil:
+		relPath = newRecord.RelPath
+	case oldRecord != nil:
+		relPath = oldRecord.RelPath
+	}
+	return renderDiff(oldData, newData, relPath)
+}
+
+func readRecordSnapshot(record *fileRecord) ([]byte, error) {
+	if record == nil {
+		return nil, nil
+	}
+	f, err := os.Open(record.Path)
+	if err != nil {
+		return nil, fmt.Errorf("open %s: %w", record.Path, err)
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, record.Size+1))
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", record.Path, err)
+	}
+	sum := sha256.Sum256(data)
+	if int64(len(data)) != record.Size || hex.EncodeToString(sum[:]) != record.Hash {
+		return nil, fmt.Errorf("file changed after scan: %s", record.Path)
+	}
+	return data, nil
 }
 
 func canInlineDiff(current, previous *fileRecord, maxDiffBytes int64) bool {

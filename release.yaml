@@ -1,0 +1,7 @@
+# appMirror 发布清单：仅包含使用者运行和配置所需的文件。
+app: appMirror
+include:
+  - appMirror.exe
+  - input/
+  - README.md
+  - doc/manual_CN.md

@@ -1,54 +1,36 @@
 # appMirror
 
-Minimal Go app that:
+`appMirror` 是一个 Go 命令行工具，用于按 JobList 对目录进行备份或只读对比，并输出可审计的 Markdown 和 CSV 记录。
 
-1. scans a source directory
-2. applies gitignore-like ignore rules
-3. mirrors matched files into a destination
-4. writes a changelog
+## 运行前提
 
-## Layout
+- Go 1.26.5 或兼容版本。
+- `input\runsettings\runsettings.yaml` 和 `input\tables\JobList.csv` 已配置。
 
-```text
-appMirror/
-  main.go
-  internal/
-    app.go
-    config.go
-    files.go
-    report.go
-    types.go
-  input/
-    runsettings/
-      runsettings.yaml
-    tables/
-      BackupJobs.csv
-      rules.gitignore
+## 快速开始
+
+1. 配置 `input\runsettings\runsettings.yaml`。
+2. 配置 `input\tables\JobList.csv`。
+3. 运行：
+
+```powershell
+go run . -run 1 -name daily -input-dir C:\path\to\input -output-dir C:\path\to\logs
 ```
 
-`filenames.ignoreRules` defaults to `rules.gitignore` and is resolved through `tableLocations`.
-`filenames.jobList` points to the CSV job list file.
-`TYPE` in `BackupJobs.csv` can be `backup` or `compare`; compare jobs only report differences and do not copy files.
-`parameters.max_diff_mb` and `parameters.initial_detail` live in `input/runsettings/runsettings.yaml`. Set `initial_detail: false` to skip the full file-by-file changelog on the first run; later runs append full detail.
-`SOURCE` may be relative to `input-dir`. `DESTINATION` and `OVERFLOW_DESTINATION` must be absolute paths, and `OVERFLOW_DESTINATION` cannot be inside `DESTINATION`. `OVERFLOW_SIZE_MB` and `OVERFLOW_DESTINATION` in `BackupJobs.csv` control overflow handling; overflow files keep source folder structure under that directory, existing same-path files are skipped, and overflow files are omitted from the main `added` / `modified` / `removed` diff sections.
-When a file is added, it is copied into `<output-dir>/<source>.log/<run_id or name>/added/` with the source folder structure. When a file is modified, the original is copied as-is and the new version is copied as `name_modified.ext` into `<output-dir>/<source>.log/<run_id or name>/modified/`, preserving the source folder structure. When a file is removed, the old version is copied into `<output-dir>/<source>.log/<run_id or name>/deleted/`, preserving the source folder structure too. Each run folder also contains a run-scoped `log_brief.csv` and `log_detailed.md`.
-`DESTINATION` is the actual backup/compare target. For `backup`, it may be empty and will default to the output root. If provided, it must be an absolute path. For `compare`, it is required and must be absolute.
+`-run` 为空时按 CSV 顺序运行全部任务；任一任务失败时停止。相同 `-name` 不会覆盖已有归档。
 
-## Usage
+相对路径以 appMirror 根目录为基准。默认输入为 `<appRoot>\input`。默认日志放在 destination 同级目录 `<destination>.appMirror.log`，便于从备份目标直接追踪；显式提供 `-output-dir` 时改为集中输出。`input` 目录始终视为只读。
 
-1. Fill in `input/tables/JobList.csv`
-2. Run:
+## 文档
 
-```bash
-go run .
-```
+- [用户手册](doc/manual_CN.md)：运行前提、CSV/YAML 配置、compare/backup 使用和输出解读。
+- [技术文档](doc/technical_CN.md)：架构、执行顺序、路径安全、同步语义、失败处理和测试说明。
 
-Use `-run` to select a row by `ID`; leave it empty to run every row in `JobList.csv` in order. Jobs run serially in CSV order, and the process stops on the first error. Use `-name` to label the `.log` archive folder instead of the run id.
-Use `-input-dir` and `-output-dir` to override the input/output roots. If `DESTINATION` is empty, the app writes into the `output-dir` root.
-Example:
+## 两种模式
 
-```bash
-go run . -run 1 -name testing -input-dir C:\path\to\inputs -output-dir C:\path\to\backup
-```
+- `compare`：只比较，不复制、不删除业务文件。Markdown 保留全部变化路径；可选输出 inline diff。
+- `backup`：同步普通文件到目标目录，并为新增、修改和删除保存本次运行归档。
 
-The app also writes a single `log_brief.csv` under `<target>.log/`, appending one row per backup action. The first column is the local timestamp `run_id`, formatted as `yyyymmdd_hhmmssmmm`.
+## 安全边界
+
+程序会在执行任何 job 前预检全部配置，拒绝未知 job 类型、危险归档名称、重叠路径、非法数字和不完整配置。目标日志目录使用运行锁，防止并发任务破坏追加日志。

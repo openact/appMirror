@@ -6,11 +6,11 @@ import (
 	"encoding/csv"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -29,9 +29,11 @@ func loadIgnoreMatcher(sourceRoot, ignorePath string) (gitignore.GitIgnore, erro
 	return gitignore.New(f, sourceRoot, nil), nil
 }
 
-func scanSource(srcRoot string, ignoreMatcher gitignore.GitIgnore, skipRel string) (map[string]*fileRecord, map[string]string, error) {
+func scanSource(srcRoot string, ignoreMatcher gitignore.GitIgnore, skipRel string) (map[string]*fileRecord, map[string]string, []backupEntry, []string, error) {
 	files := make(map[string]*fileRecord)
 	skipped := make(map[string]string)
+	ignoredActions := make([]backupEntry, 0)
+	dirs := make([]string, 0)
 	err := filepath.WalkDir(srcRoot, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -50,45 +52,39 @@ func scanSource(srcRoot string, ignoreMatcher gitignore.GitIgnore, skipRel strin
 			return nil
 		}
 		if d.IsDir() && ignored(ignoreMatcher, rel, true) {
+			ignoredActions = append(ignoredActions, backupEntry{Src: path, Status: "ignored-dir"})
 			return filepath.SkipDir
 		}
+		if d.IsDir() {
+			dirs = append(dirs, rel)
+			return nil
+		}
 		if !d.Type().IsRegular() {
-			if d.IsDir() {
-				return nil
-			}
 			skipped[rel] = fmt.Sprintf("unsupported file type: %s", path)
 			fmt.Printf("[appMirror] ⚠ skip unsupported source entry: %s\n", path)
 			return nil
 		}
 		if ignored(ignoreMatcher, rel, false) {
+			ignoredActions = append(ignoredActions, backupEntry{Src: path, Status: "ignored"})
 			return nil
 		}
 
-		data, err := os.ReadFile(path)
+		record, err := scanFileRecord(path, d, rel)
 		if err != nil {
 			skipped[rel] = err.Error()
 			fmt.Printf("[appMirror] ⚠ skip unreadable source file: %s: %v\n", path, err)
 			return nil
 		}
-		info, err := d.Info()
-		if err != nil {
-			skipped[rel] = err.Error()
-			fmt.Printf("[appMirror] ⚠ skip unreadable source file info: %s: %v\n", path, err)
-			return nil
-		}
-		sum := sha256.Sum256(data)
-		files[rel] = &fileRecord{
-			RelPath: rel,
-			Hash:    hex.EncodeToString(sum[:]),
-			Size:    int64(len(data)),
-			Mode:    info.Mode(),
-			ModTime: info.ModTime(),
-			Data:    data,
-			IsText:  isText(data),
-		}
+		files[rel] = record
 		return nil
 	})
-	return files, skipped, err
+	sort.Slice(ignoredActions, func(i, j int) bool {
+		if ignoredActions[i].Src == ignoredActions[j].Src {
+			return ignoredActions[i].Status < ignoredActions[j].Status
+		}
+		return ignoredActions[i].Src < ignoredActions[j].Src
+	})
+	return files, skipped, ignoredActions, dirs, err
 }
 
 func scanCurrent(currentRoot string) (map[string]*fileRecord, map[string]string, error) {
@@ -101,7 +97,7 @@ func scanCurrent(currentRoot string) (map[string]*fileRecord, map[string]string,
 		if walkErr != nil {
 			return walkErr
 		}
-		if path == currentRoot || !d.Type().IsRegular() {
+		if path == currentRoot {
 			return nil
 		}
 		rel, err := filepath.Rel(currentRoot, path)
@@ -109,161 +105,33 @@ func scanCurrent(currentRoot string) (map[string]*fileRecord, map[string]string,
 			return err
 		}
 		rel = filepath.ToSlash(rel)
-		data, err := os.ReadFile(path)
+		if !d.Type().IsRegular() {
+			if d.IsDir() {
+				return nil
+			}
+			skipped[rel] = fmt.Sprintf("unsupported file type: %s", path)
+			fmt.Printf("[appMirror] ⚠ skip unsupported target entry: %s\n", path)
+			return nil
+		}
+		record, err := scanFileRecord(path, d, rel)
 		if err != nil {
 			skipped[rel] = err.Error()
 			fmt.Printf("[appMirror] ⚠ skip unreadable target file: %s: %v\n", path, err)
 			return nil
 		}
-		info, err := d.Info()
-		if err != nil {
-			skipped[rel] = err.Error()
-			fmt.Printf("[appMirror] ⚠ skip unreadable target file info: %s: %v\n", path, err)
-			return nil
-		}
-		sum := sha256.Sum256(data)
-		files[rel] = &fileRecord{
-			RelPath: rel,
-			Hash:    hex.EncodeToString(sum[:]),
-			Size:    int64(len(data)),
-			Mode:    info.Mode(),
-			ModTime: info.ModTime(),
-			Data:    data,
-			IsText:  isText(data),
-		}
+		files[rel] = record
 		return nil
 	})
 	return files, skipped, err
 }
 
-func scanOverflow(overflowRoot string) (map[string]*fileRecord, error) {
-	files := make(map[string]*fileRecord)
-	if overflowRoot == "" {
-		return files, nil
+func ensureScannedDirs(currentRoot string, dirs []string) error {
+	for _, rel := range dirs {
+		if err := os.MkdirAll(filepath.Join(currentRoot, filepath.FromSlash(rel)), 0o755); err != nil {
+			return err
+		}
 	}
-	if _, err := os.Stat(overflowRoot); os.IsNotExist(err) {
-		return files, nil
-	}
-	err := filepath.WalkDir(overflowRoot, func(path string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if path == overflowRoot || !d.Type().IsRegular() {
-			return nil
-		}
-		rel, err := filepath.Rel(overflowRoot, path)
-		if err != nil {
-			return err
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		sum := sha256.Sum256(data)
-		files[filepath.Base(rel)] = &fileRecord{
-			RelPath: filepath.ToSlash(rel),
-			Hash:    hex.EncodeToString(sum[:]),
-			Size:    int64(len(data)),
-			Mode:    info.Mode(),
-			ModTime: info.ModTime(),
-			Data:    data,
-			IsText:  isText(data),
-		}
-		return nil
-	})
-	return files, err
-}
-
-func ensureSourceDirs(sourceRoot, currentRoot string, ignoreMatcher gitignore.GitIgnore, skipRel string) error {
-	return filepath.WalkDir(sourceRoot, func(path string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if path == sourceRoot {
-			return nil
-		}
-		rel, err := filepath.Rel(sourceRoot, path)
-		if err != nil {
-			return err
-		}
-		rel = filepath.ToSlash(rel)
-		if skipRel != "" && rel == skipRel {
-			return nil
-		}
-		if d.IsDir() && ignored(ignoreMatcher, rel, true) {
-			return filepath.SkipDir
-		}
-		if !d.IsDir() {
-			return nil
-		}
-		dstDir := filepath.Join(currentRoot, filepath.FromSlash(rel))
-		if err := os.MkdirAll(dstDir, 0o755); err != nil {
-			return err
-		}
-		return nil
-	})
-}
-
-func filterOverflowUnchanged(srcFiles map[string]*fileRecord, overflowSizeMB int64) map[string]*fileRecord {
-	if overflowSizeMB <= 0 {
-		return srcFiles
-	}
-	limitBytes := overflowSizeMB * 1024 * 1024
-	filtered := make(map[string]*fileRecord, len(srcFiles))
-	for rel, src := range srcFiles {
-		if src.Size > limitBytes {
-			continue
-		}
-		filtered[rel] = src
-	}
-	return filtered
-}
-
-func scanIgnoredActions(srcRoot string, ignoreMatcher gitignore.GitIgnore, skipRel string) ([]backupEntry, error) {
-	actions := make([]backupEntry, 0)
-	err := filepath.WalkDir(srcRoot, func(path string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if path == srcRoot {
-			return nil
-		}
-
-		rel, err := filepath.Rel(srcRoot, path)
-		if err != nil {
-			return err
-		}
-		rel = filepath.ToSlash(rel)
-
-		if skipRel != "" && rel == skipRel {
-			return nil
-		}
-		if d.IsDir() && ignored(ignoreMatcher, rel, true) {
-			actions = append(actions, backupEntry{Src: path, Dst: "", Status: "ignored-dir"})
-			return filepath.SkipDir
-		}
-		if !d.Type().IsRegular() {
-			return nil
-		}
-		if ignored(ignoreMatcher, rel, false) {
-			actions = append(actions, backupEntry{Src: path, Dst: "", Status: "ignored"})
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	sort.Slice(actions, func(i, j int) bool {
-		if actions[i].Src == actions[j].Src {
-			return actions[i].Status < actions[j].Status
-		}
-		return actions[i].Src < actions[j].Src
-	})
-	return actions, nil
+	return nil
 }
 
 func syncCurrentWithPolicy(sourceRoot, currentRoot, addedRoot, deletedRoot, modifiedRoot, overflowRoot string, srcFiles, currentFiles map[string]*fileRecord, overflowSizeMB int64) ([]backupEntry, error) {
@@ -275,6 +143,22 @@ func syncCurrentWithPolicy(sourceRoot, currentRoot, addedRoot, deletedRoot, modi
 	}
 	sort.Strings(paths)
 	limitBytes := overflowSizeMB * 1024 * 1024
+	for _, rel := range paths {
+		currentPath := filepath.Join(currentRoot, filepath.FromSlash(rel))
+		if info, err := os.Lstat(currentPath); err == nil && !info.Mode().IsRegular() {
+			return actions, fmt.Errorf("destination path is not a regular file: %s", currentPath)
+		} else if err != nil && !os.IsNotExist(err) {
+			return actions, err
+		}
+		if overflowSizeMB > 0 && srcFiles[rel].Size > limitBytes {
+			overflowPath := filepath.Join(overflowRoot, filepath.FromSlash(rel))
+			if info, err := os.Lstat(overflowPath); err == nil && !info.Mode().IsRegular() {
+				return actions, fmt.Errorf("overflow path is not a regular file: %s", overflowPath)
+			} else if err != nil && !os.IsNotExist(err) {
+				return actions, err
+			}
+		}
+	}
 
 	for _, rel := range paths {
 		src := srcFiles[rel]
@@ -283,29 +167,38 @@ func syncCurrentWithPolicy(sourceRoot, currentRoot, addedRoot, deletedRoot, modi
 		cur := currentFiles[rel]
 
 		if overflowSizeMB > 0 && src.Size > limitBytes {
+			if overflowRoot == "" {
+				return actions, fmt.Errorf("overflow destination is required for %s", rel)
+			}
+
+			overflowPath := filepath.Join(overflowRoot, filepath.FromSlash(rel))
+			overflowExists := fileExists(overflowPath)
+			createdOverflow := false
+			if !overflowExists {
+				if err := copyRecord(overflowPath, src); err != nil {
+					return actions, err
+				}
+				createdOverflow = true
+			}
 			if cur != nil {
 				if err := archiveDeletedRecord(deletedRoot, rel, cur); err != nil {
-					return nil, err
+					if createdOverflow {
+						_ = removeWritableFile(overflowPath)
+					}
+					return actions, err
 				}
-				if err := os.Remove(currentPath); err != nil && !os.IsNotExist(err) {
-					return nil, err
+				if err := removeWritableFile(currentPath); err != nil {
+					if createdOverflow {
+						_ = removeWritableFile(overflowPath)
+					}
+					return actions, err
 				}
 				actions = append(actions, backupEntry{Src: currentPath, Dst: currentPath, Status: "removed-over-limit"})
 				handledCurrent[rel] = struct{}{}
 			}
-
-			if overflowRoot == "" {
-				actions = append(actions, backupEntry{Src: sourcePath, Dst: currentPath, Status: "skipped-over-limit"})
-				continue
-			}
-
-			overflowPath := filepath.Join(overflowRoot, filepath.FromSlash(rel))
-			if fileExists(overflowPath) {
+			if overflowExists {
 				actions = append(actions, backupEntry{Src: sourcePath, Dst: overflowPath, Status: "skipped-overflow-existing"})
 				continue
-			}
-			if err := copyRecord(overflowPath, src); err != nil {
-				return nil, err
 			}
 			actions = append(actions, backupEntry{Src: sourcePath, Dst: overflowPath, Status: "added-overflow"})
 			continue
@@ -318,18 +211,18 @@ func syncCurrentWithPolicy(sourceRoot, currentRoot, addedRoot, deletedRoot, modi
 		}
 		if cur != nil {
 			if err := archiveModifiedRecord(modifiedRoot, rel, cur, src); err != nil {
-				return nil, err
+				return actions, err
 			}
 			if err := copyRecord(currentPath, src); err != nil {
-				return nil, err
+				return actions, err
 			}
 			actions = append(actions, backupEntry{Src: sourcePath, Dst: currentPath, Status: "modified"})
 		} else {
 			if err := archiveAddedRecord(addedRoot, rel, src); err != nil {
-				return nil, err
+				return actions, err
 			}
 			if err := copyRecord(currentPath, src); err != nil {
-				return nil, err
+				return actions, err
 			}
 			actions = append(actions, backupEntry{Src: sourcePath, Dst: currentPath, Status: "added"})
 		}
@@ -348,11 +241,11 @@ func syncCurrentWithPolicy(sourceRoot, currentRoot, addedRoot, deletedRoot, modi
 		dstPath := filepath.Join(currentRoot, filepath.FromSlash(rel))
 		if cur := currentFiles[rel]; cur != nil {
 			if err := archiveDeletedRecord(deletedRoot, rel, cur); err != nil {
-				return nil, err
+				return actions, err
 			}
 		}
-		if err := os.Remove(dstPath); err != nil && !os.IsNotExist(err) {
-			return nil, err
+		if err := removeWritableFile(dstPath); err != nil {
+			return actions, err
 		}
 		actions = append(actions, backupEntry{Src: dstPath, Dst: dstPath, Status: "removed"})
 	}
@@ -379,42 +272,109 @@ func archiveModifiedRecord(modifiedRoot, rel string, oldSrc, newSrc *fileRecord)
 	if modifiedRoot == "" || oldSrc == nil || newSrc == nil {
 		return nil
 	}
-	oldPath := modifiedArchivePath(modifiedRoot, rel, false)
-	newPath := modifiedArchivePath(modifiedRoot, rel, true)
+	oldPath := filepath.Join(modifiedRoot, "original", filepath.FromSlash(rel))
+	newPath := filepath.Join(modifiedRoot, "new", filepath.FromSlash(rel))
 	if err := copyRecord(oldPath, oldSrc); err != nil {
 		return err
 	}
 	return copyRecord(newPath, newSrc)
 }
 
-func modifiedArchivePath(modifiedRoot, rel string, modified bool) string {
-	dir := filepath.Dir(rel)
-	name := filepath.Base(rel)
-	if modified {
-		ext := filepath.Ext(name)
-		base := strings.TrimSuffix(name, ext)
-		name = base + "_modified" + ext
-	}
-	if dir == "." {
-		return filepath.Join(modifiedRoot, name)
-	}
-	return filepath.Join(modifiedRoot, filepath.FromSlash(dir), name)
-}
-
 func copyRecord(dstPath string, src *fileRecord) error {
+	if src == nil || src.Path == "" {
+		return fmt.Errorf("source record has no file path")
+	}
 	if err := os.MkdirAll(filepath.Dir(dstPath), 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(dstPath, src.Data, src.Mode.Perm()); err != nil {
+	temp, err := os.CreateTemp(filepath.Dir(dstPath), ".appMirror-*")
+	if err != nil {
 		return err
 	}
-	if err := os.Chmod(dstPath, src.Mode.Perm()); err != nil {
+	tempPath := temp.Name()
+	removeTemp := true
+	defer func() {
+		temp.Close()
+		if removeTemp {
+			_ = removeWritableFile(tempPath)
+		}
+	}()
+	source, err := os.Open(src.Path)
+	if err != nil {
+		return fmt.Errorf("open source %s: %w", src.Path, err)
+	}
+	defer source.Close()
+	if err := temp.Chmod(src.Mode.Perm()); err != nil {
 		return err
 	}
+	hasher := sha256.New()
+	written, err := io.Copy(io.MultiWriter(temp, hasher), source)
+	if err != nil {
+		return err
+	}
+	if written != src.Size || hex.EncodeToString(hasher.Sum(nil)) != src.Hash {
+		return fmt.Errorf("source changed while copying: %s", src.Path)
+	}
+	if err := temp.Sync(); err != nil {
+		return err
+	}
+	if err := temp.Close(); err != nil {
+		return err
+	}
+	rollbackPath := ""
+	if _, err := os.Stat(dstPath); err == nil {
+		rollback, err := os.CreateTemp(filepath.Dir(dstPath), ".appMirror-rollback-*")
+		if err != nil {
+			return err
+		}
+		rollbackPath = rollback.Name()
+		rollback.Close()
+		os.Remove(rollbackPath)
+		if err := os.Rename(dstPath, rollbackPath); err != nil {
+			return err
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if err := os.Rename(tempPath, dstPath); err != nil {
+		if rollbackPath != "" {
+			_ = os.Rename(rollbackPath, dstPath)
+		}
+		return err
+	}
+	removeTemp = false
 	if err := os.Chtimes(dstPath, src.ModTime, src.ModTime); err != nil {
+		_ = removeWritableFile(dstPath)
+		if rollbackPath != "" {
+			_ = os.Rename(rollbackPath, dstPath)
+		}
 		return err
+	}
+	if rollbackPath != "" {
+		if err := removeWritableFile(rollbackPath); err != nil {
+			_ = removeWritableFile(dstPath)
+			_ = os.Rename(rollbackPath, dstPath)
+			return err
+		}
 	}
 	return nil
+}
+
+func removeWritableFile(path string) error {
+	if err := os.Remove(path); err == nil || os.IsNotExist(err) {
+		return nil
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	mode := info.Mode()
+	if mode.Perm()&0o200 == 0 {
+		if err := os.Chmod(path, mode.Perm()|0o200); err != nil {
+			return err
+		}
+	}
+	return os.Remove(path)
 }
 
 func ignored(ignoreMatcher gitignore.GitIgnore, rel string, isDir bool) bool {
@@ -426,18 +386,72 @@ func ignored(ignoreMatcher gitignore.GitIgnore, rel string, isDir bool) bool {
 }
 
 func fileExists(path string) bool {
-	_, err := os.Stat(path)
+	_, err := os.Lstat(path)
 	return err == nil
 }
 
-func isText(data []byte) bool {
-	if len(data) == 0 {
-		return true
+func scanFileRecord(path string, d fs.DirEntry, rel string) (*fileRecord, error) {
+	info, err := d.Info()
+	if err != nil {
+		return nil, err
 	}
-	if bytes.Contains(data, []byte{0}) {
-		return false
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
 	}
-	return utf8.Valid(data)
+	defer f.Close()
+	hasher := sha256.New()
+	detector := &textDetector{valid: true}
+	size, err := io.Copy(io.MultiWriter(hasher, detector), f)
+	if err != nil {
+		return nil, err
+	}
+	return &fileRecord{
+		Path:    path,
+		RelPath: rel,
+		Hash:    hex.EncodeToString(hasher.Sum(nil)),
+		Size:    size,
+		Mode:    info.Mode(),
+		ModTime: info.ModTime(),
+		IsText:  detector.text(),
+	}, nil
+}
+
+type textDetector struct {
+	valid   bool
+	pending []byte
+}
+
+func (d *textDetector) Write(p []byte) (int, error) {
+	originalLen := len(p)
+	if !d.valid {
+		return originalLen, nil
+	}
+	data := make([]byte, 0, len(d.pending)+len(p))
+	data = append(data, d.pending...)
+	data = append(data, p...)
+	d.pending = nil
+	if bytes.IndexByte(data, 0) >= 0 {
+		d.valid = false
+		return originalLen, nil
+	}
+	for len(data) > 0 {
+		r, size := utf8.DecodeRune(data)
+		if r == utf8.RuneError && size == 1 {
+			if !utf8.FullRune(data) && len(data) < utf8.UTFMax {
+				d.pending = append(d.pending, data...)
+				return originalLen, nil
+			}
+			d.valid = false
+			return originalLen, nil
+		}
+		data = data[size:]
+	}
+	return originalLen, nil
+}
+
+func (d *textDetector) text() bool {
+	return d.valid && len(d.pending) == 0
 }
 
 func writeBackupInfo(path string, runID string, now time.Time, entries []backupEntry) error {
@@ -458,7 +472,7 @@ func writeBackupInfo(path string, runID string, now time.Time, entries []backupE
 		}
 	}
 	for _, entry := range entries {
-		if entry.Status == "unchanged" || strings.HasPrefix(entry.Status, "skipped") || strings.HasPrefix(entry.Status, "ignored") {
+		if entry.Status == "unchanged" {
 			continue
 		}
 		if err := w.Write([]string{runID, entry.Src, entry.Dst, entry.Status}); err != nil {
